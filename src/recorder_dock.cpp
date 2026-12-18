@@ -25,6 +25,7 @@
 #include <QtWidgets/QWidget>
 #include <QtCore/QByteArray>
 #include <QtCore/QDir>
+#include <QtCore/QFileInfo>
 #include <QtCore/QEvent>
 #include <QtCore/QObject>
 #include <QtCore/QTimer>
@@ -100,6 +101,11 @@ QIcon MakeChannelStateIcon(bool on)
 // #476BD7).
 constexpr const char* kButtonStyleIdle =
     "QPushButton { padding: 4px 12px; }";
+// Settings button style: narrower horizontal padding than kButtonStyleIdle so
+// the label fits the button's fixed width (the occupancy-dots cluster span,
+// see the constructor) even in longer locales.
+constexpr const char* kButtonStyleSettings =
+    "QPushButton { padding: 4px 8px; }";
 constexpr const char* kButtonStyleRecording =
     "QPushButton { padding: 4px 12px; background-color: #284CB8; }"
     "QPushButton:hover { background-color: #476BD7; }";
@@ -313,9 +319,10 @@ private:
 // Layout: a Start/Stop toggle button above a QGridLayout with a shared label column
 // (col 0) and a stretching control column (col 1) — labels align left at equal width,
 // controls fill the remaining width, and every row gets the same height from the grid.
-// The frequently-touched settings (Channel / Speed / Settings / Autostop) stay in
-// the grid (one row each since 2026-11-14); the rest (Source / Format / Encoder /
-// bitrates / Folder) live in the RecorderSettingsDialog.
+// The frequently-touched settings (Channel / Speed+Settings / Autostop) stay in
+// the grid (Channel / Speed / Autostop rows; Settings rides the Speed row);
+// the rest (Source / Format / Encoder / bitrates / Folder) live in the
+// RecorderSettingsDialog.
 class RecorderPanel : public QWidget
 {
 public:
@@ -362,16 +369,53 @@ public:
             // shows the selected channel's state too.
             channel_box_->addItem(MakeChannelStateIcon(false), QString::number(i));
         }
-        // Channel row and Speed row share the control column. The Settings button
-        // used to ride the Speed row with a trailing-width equalization dance so
-        // both combos rendered equal width; since 2026-11-14 the Speed combo grew
-        // wide with the VOD note, so Settings got its own grid row and the channel
-        // row keeps only the (narrow) dots cluster — no width equalization needed.
-        settings_btn_ = new QPushButton(T("Dock.Settings"), this);
-        settings_btn_->setStyleSheet(kButtonStyleIdle);
+        // The Settings button rides the Speed row: the inline per-speed VOD
+        // note that once crowded the row became a combo tooltip, so the combo
+        // is narrow again and a trailing Settings button fits beside it.
+        // Gear icon reused from OBS's own theme assets (the same SVG OBS paints
+        // for its settings cog) — resolved via the "theme:" Qt search path OBS
+        // registers at startup, falling back to the libobs data-file lookup.
+        // Icon-only label (tooltip carries the localized name): the fixed
+        // cluster width below must fit EVERY locale and localized "Settings"
+        // labels (Configuração/Einstellungen) do not.
+        QString gear;
+        const QStringList theme_dirs = QDir::searchPaths(QStringLiteral("theme"));
+        for (const QString& dir : theme_dirs) {
+            const QString candidate = dir + QStringLiteral("/Dark/settings/general.svg");
+            if (QFileInfo::exists(candidate)) {
+                gear = candidate;
+                break;
+            }
+        }
+        if (gear.isEmpty()) {
+            if (char* found = obs_find_data_file("themes/Dark/settings/general.svg")) {
+                gear = QString::fromUtf8(found);
+                bfree(found);
+            }
+        }
+        if (!gear.isEmpty()) {
+            settings_btn_ = new QPushButton(this);
+            settings_btn_->setIcon(QIcon(gear));
+            settings_btn_->setIconSize(QSize(16, 16));
+        } else {
+            // Last resort: FontAwesome cog glyph (OBS bundles the font).
+            settings_btn_ = new QPushButton(QString(QChar(0xF013)), this);
+            QFont glyph_font = settings_btn_->font();
+            glyph_font.setFamilies({"FontAwesome", "FontAwesome 6 Free",
+                                    "FontAwesome 6 Free Solid"});
+            glyph_font.setPixelSize(16);
+            settings_btn_->setFont(glyph_font);
+        }
+        settings_btn_->setStyleSheet(kButtonStyleSettings);
         settings_btn_->setToolTip(T("Dock.Tooltip.Settings"));
         const int kRowSpacing = 4; // matches the QHBoxLayout spacings below
-
+        // Width = the occupancy-dots cluster span above (5 dots + the 4 gaps
+        // BETWEEN them, the leading combo gap excluded): the button's edges
+        // line up exactly with the first/last dot, and the Speed combo ends up
+        // as wide as the Channel combo — the two rows read as one aligned
+        // right-hand column.
+        settings_btn_->setFixedWidth(CEFMEDIA_CHANNEL_COUNT * kDotDiameter +
+                                     (CEFMEDIA_CHANNEL_COUNT - 1) * kRowSpacing);
         channel_box_->setCurrentIndex(RecorderChannel()); // 0-based index == UI-1
         // Occupancy indicator rides the Channel row (right of the combo): 5 dots
         // mirroring CefMedia Relay's channel bitmap (lit = a tab owns that channel).
@@ -389,7 +433,7 @@ public:
         }
         grid->addLayout(channel_row, row++, 1);
         // The occupancy dots share the Channel row (column 1) — the settings grid
-        // rows run: Channel / Speed / Settings / Autostop. Source/Format/Encoder/
+        // rows run: Channel / Speed+Settings / Autostop. Source/Format/Encoder/
         // bitrates/Folder live in the Settings dialog (less-frequent settings).
 
         grid->addWidget(new QLabel(T("Dock.Speed"), this), row, 0);
@@ -413,13 +457,19 @@ public:
         speed_box_->setToolTip(
             QStringLiteral("<p>%1</p>")
                 .arg(QString::fromUtf8(T("Dock.SpeedHint"))));
-        grid->addWidget(speed_box_, row++, 1);
+        // Speed row: the combo fills the leading width and the Settings button
+        // trails it — a labeled parameter row that also carries the panel's
+        // secondary action (dialog: Source / Format / Encoder / bitrates / Folder).
+        auto* speed_row = new QHBoxLayout();
+        speed_row->setSpacing(kRowSpacing);
+        speed_row->addWidget(speed_box_, 1);
+        speed_row->addWidget(settings_btn_);
+        grid->addLayout(speed_row, row++, 1);
 
-        // Action rows (Settings / Autostop) span the full grid width so their left
+        // Remaining action rows (Autostop) span the full grid width so their left
         // edge lines up with the Start Recording button above — the panel reads as
         // two row types: labeled parameter rows (Channel / Speed / Output) and
-        // full-width action rows (Start / Settings / Autostop / relay hint).
-        grid->addWidget(settings_btn_, row++, 0, 1, 2);
+        // full-width action rows (Start / Autostop / relay hint).
 
         // Auto-stop toggle: when checked, the recording ends by itself when CefMedia Relay
         // reports the current video playback end (End-flag frame) — a full episode is
