@@ -285,8 +285,10 @@ launch parameters first.
 
 ## Known Limits
 
-- Windows 10/11 x64 today (OBS 28+ has no 32-bit builds); a macOS 13+ build
-  is on the way.
+- Windows 10/11 x64 today; OBS Studio 32.2 or newer required (the plugin is
+  built against the OBS 32.2.2 SDK, and libobs rejects plugins whose source
+  info struct is larger than the host's — older OBS builds fail to register
+  it). A macOS 13+ build is on the way.
 - The output plugin fixes video size/framerate at the first frame; mid-stream resolution
   changes do not rebuild the stream (a source switch is handled by a fresh Start).
 - Color defaults to BT.709 limited range; the 10-bit I010 path awaits calibration.
