@@ -143,10 +143,19 @@
     <ClInclude Include="src\path_util.h" />
     <ClInclude Include="src\timeline.h" />
   </ItemGroup>
+  <!-- Authenticode signing (optional): runs the local signing helper at the
+       path below when it exists, signing the built dll. In a standalone
+       checkout the helper is absent and the build continues unsigned; a
+       signing failure is a warning, not a build error. Pass /p:SignOutput=false
+       to skip. -->
+  <Target Name="AuthenticodeSign" AfterTargets="Build" Condition="'$(SignOutput)' != 'false'">
+    <Exec Command="$(ProjectDir)..\installer\sign_authenticode.bat &quot;$(OutDir)$(TargetName).dll&quot;" ContinueOnError="WarnAndContinue" />
+  </Target>
   <!-- Deployment: copy the built dll to the OBS plugin dir (best effort; missing write
        access to Program Files is not a build failure - per-user deployment goes to
-       %ProgramData%\obs-studio\plugins\...\bin\64bit). -->
-  <Target Name="DeployToOBS" AfterTargets="Build">
+       %ProgramData%\obs-studio\plugins\...\bin\64bit). Runs after signing so the
+       deployed copy always carries the signature. -->
+  <Target Name="DeployToOBS" AfterTargets="AuthenticodeSign">
     <PropertyGroup>
       <ObsPluginsDir>C:\Program Files\obs-studio\obs-plugins\64bit</ObsPluginsDir>
     </PropertyGroup>
